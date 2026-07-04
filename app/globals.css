@@ -1,0 +1,37 @@
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&display=swap");
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  padding: 0;
+  margin: 0;
+  background: #f1f3f4;
+  font-family: "IBM Plex Sans", sans-serif;
+}
+
+button {
+  cursor: pointer;
+  font-family: "IBM Plex Sans", sans-serif;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid #2c4a8c;
+  outline-offset: 2px;
+}
+
+input:focus,
+textarea:focus {
+  border-color: #2c4a8c !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
