@@ -11,6 +11,7 @@ export function Header() {
 
   const tabs = [
     { href: "/", label: t.tabRequest },
+    { href: "/propose", label: t.tabPropose },
     { href: "/programs", label: t.tabPrograms },
   ];
 

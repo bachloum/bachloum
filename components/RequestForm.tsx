@@ -2,38 +2,52 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useLang } from "./LangProvider";
+import { PerspectiveField } from "./PerspectiveField";
 import { C, inputStyle, sectionLabel } from "@/lib/theme";
 import {
-  CATEGORIES,
   LANGS,
   SOURCES,
   TIERS,
   TIER_DEFAULTS,
+  buildCategoryOptions,
   routeFor,
+  type AcceptedProposal,
   type Source,
   type TierId,
 } from "@/lib/constants";
 import { countryNameFromCode } from "@/lib/countries";
 import { submitRequest } from "@/app/actions/requests";
+import type { JaambarCatalogRow, PerspectiveRow } from "@/lib/types";
 
 export function RequestForm({
   geoCountryCode,
-  initialCategory,
+  category,
+  setCategory,
+  jaambarCatalog,
+  acceptedProposals,
+  perspectives,
 }: {
   geoCountryCode: string | null;
-  initialCategory?: string | null;
+  category: string | null;
+  setCategory: (c: string | null) => void;
+  jaambarCatalog: JaambarCatalogRow[];
+  acceptedProposals: AcceptedProposal[];
+  perspectives: PerspectiveRow[];
 }) {
   const { lang, t } = useLang();
 
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [tier, setTier] = useState<TierId | null>(null);
-  const [category, setCategory] = useState<string | null>(initialCategory ?? null);
   const [detail, setDetail] = useState("");
   const [country, setCountry] = useState("");
   const [countryAuto, setCountryAuto] = useState(true);
   const [source, setSource] = useState<Source>("online");
   const [sessionLang, setSessionLang] = useState("fr");
+  const [perspective, setPerspective] = useState(
+    perspectives.find((p) => p.is_default)?.id ?? ""
+  );
+  const [perspectiveDetail, setPerspectiveDetail] = useState("");
   const [consent, setConsent] = useState(false);
   const [status, setStatus] = useState<null | "missing" | "saved" | "error" | "consent">(null);
   const [submitting, setSubmitting] = useState(false);
@@ -44,13 +58,28 @@ export function RequestForm({
     if (guess) setCountry(guess);
   }, [geoCountryCode, lang, countryAuto]);
 
-  const route = useMemo(() => routeFor(tier, category), [tier, category]);
+  const categoryOptions = useMemo(() => buildCategoryOptions(acceptedProposals), [acceptedProposals]);
+  const jaambarCategories = useMemo(
+    () => new Set(jaambarCatalog.filter((c) => c.active).map((c) => c.category)),
+    [jaambarCatalog]
+  );
+  const proposalTiers = useMemo(
+    () => acceptedProposals.map((p) => ({ id: p.categoryId, tiers: p.tiers })),
+    [acceptedProposals]
+  );
+
+  const route = useMemo(
+    () => routeFor(tier, category, { jaambarCategories, proposalTiers }),
+    [tier, category, jaambarCategories, proposalTiers]
+  );
+  const jaambarEntry = category ? jaambarCatalog.find((c) => c.category === category) : undefined;
 
   const routeMeta = route
     ? {
         core: { color: C.green, bg: C.greenSoft, msg: t.routeCore },
         redirect: { color: C.indigo, bg: C.indigoSoft, msg: t.routeRedirect },
         external: { color: C.ochre, bg: C.ochreSoft, msg: t.routeExternal },
+        jaambar: { color: C.indigo, bg: C.indigoSoft, msg: t.routeJaambar },
       }[route]
     : null;
 
@@ -74,6 +103,8 @@ export function RequestForm({
         country,
         source,
         sessionLang,
+        perspective,
+        perspectiveDetail,
         consent: true,
       });
       if (res.ok) {
@@ -179,13 +210,16 @@ export function RequestForm({
             <p style={{ fontSize: 12.5, color: C.ink2, margin: "0 0 10px" }}>
               {t.defaultsHint} :{" "}
               <strong style={{ color: C.green }}>
-                {TIER_DEFAULTS[tier].map((cid) => CATEGORIES.find((c) => c.id === cid)![lang]).join(" · ")}
+                {TIER_DEFAULTS[tier]
+                  .map((cid) => categoryOptions.find((c) => c.id === cid)?.[lang])
+                  .filter(Boolean)
+                  .join(" · ")}
               </strong>
             </p>
           )}
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 14 }}>
-            {CATEGORIES.map((c) => {
+            {categoryOptions.map((c) => {
               const active = category === c.id;
               const isDefault = !!tier && TIER_DEFAULTS[tier].includes(c.id);
               return (
@@ -238,7 +272,16 @@ export function RequestForm({
             ))}
           </div>
 
-          <p style={sectionLabel}>4 · {t.sourceLabel}</p>
+          <PerspectiveField
+            perspectives={perspectives}
+            value={perspective}
+            onChange={setPerspective}
+            detail={perspectiveDetail}
+            onDetailChange={setPerspectiveDetail}
+            step={`4 · ${t.perspectiveLabel}`}
+          />
+
+          <p style={sectionLabel}>5 · {t.sourceLabel}</p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 6 }}>
             {SOURCES.map((s) => (
               <button
@@ -275,6 +318,13 @@ export function RequestForm({
               }}
             >
               {routeMeta.msg}
+              {route === "jaambar" && (
+                <div style={{ marginTop: 6 }}>
+                  <a href={jaambarEntry?.org_url || "https://jaambaracademy.org"} target="_blank" rel="noreferrer" style={{ color: routeMeta.color, fontWeight: 700 }}>
+                    {t.jaambarLinkText} →
+                  </a>
+                </div>
+              )}
             </div>
           )}
 

@@ -4,22 +4,50 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLang } from "./LangProvider";
 import { C, inputStyle, sectionLabel } from "@/lib/theme";
-import { LANGS, SOURCES, TIERS, groupRequests } from "@/lib/constants";
-import { launchPilot, closeProgram, addProgramManual } from "@/app/admin/dashboard/actions";
+import { LANGS, SOURCES, TIERS, groupRequests, PROPOSAL_CATEGORY_PREFIX } from "@/lib/constants";
+import { launchPilot, closeProgram, addProgramManual, graduateProgram } from "@/app/admin/dashboard/actions";
 import { signOut } from "@/app/admin/actions";
-import type { ProgramRow, RequestRow } from "@/lib/types";
+import type { JaambarCatalogRow, ProgramOrigin, ProgramRow, ProposalRow, RequestRow } from "@/lib/types";
 
-export function AdminBoard({ requests, programs }: { requests: RequestRow[]; programs: ProgramRow[] }) {
+export function AdminBoard({
+  requests,
+  programs,
+  jaambarCatalog,
+  acceptedProposals,
+}: {
+  requests: RequestRow[];
+  programs: ProgramRow[];
+  jaambarCatalog: JaambarCatalogRow[];
+  acceptedProposals: ProposalRow[];
+}) {
   const { lang, t } = useLang();
   const router = useRouter();
 
-  const groups = useMemo(() => groupRequests(requests, lang), [requests, lang]);
+  const extraLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    acceptedProposals.forEach((p) => (map[PROPOSAL_CATEGORY_PREFIX + p.id] = p.title));
+    return map;
+  }, [acceptedProposals]);
+
+  const jaambarCategories = useMemo(
+    () => new Set(jaambarCatalog.filter((c) => c.active).map((c) => c.category)),
+    [jaambarCatalog]
+  );
+
+  const groups = useMemo(() => groupRequests(requests, lang, extraLabels), [requests, lang, extraLabels]);
 
   const [draftKey, setDraftKey] = useState<string | null>(null);
+  const [draftIsOverride, setDraftIsOverride] = useState(false);
   const [draftPro, setDraftPro] = useState("");
   const [draftDesc, setDraftDesc] = useState("");
   const [draftSched, setDraftSched] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const [graduateId, setGraduateId] = useState<string | null>(null);
+  const [gradOrgName, setGradOrgName] = useState("Jaambar Academy");
+  const [gradOrgUrl, setGradOrgUrl] = useState("https://jaambaracademy.org");
+
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [showAdd, setShowAdd] = useState(false);
   const [addName, setAddName] = useState("");
@@ -33,8 +61,15 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
   async function doLaunch(groupKey: string) {
     setBusy(true);
     try {
-      await launchPilot({ groupKey, pro: draftPro.trim(), description: draftDesc.trim(), schedule: draftSched.trim() });
+      await launchPilot({
+        groupKey,
+        pro: draftPro.trim(),
+        description: draftDesc.trim(),
+        schedule: draftSched.trim(),
+        allowOverride: draftIsOverride,
+      });
       setDraftKey(null);
+      setDraftIsOverride(false);
       setDraftPro("");
       setDraftDesc("");
       setDraftSched("");
@@ -48,6 +83,17 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
     setBusy(true);
     try {
       await closeProgram(id);
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doGraduate(id: string) {
+    setBusy(true);
+    try {
+      await graduateProgram(id, gradOrgName, gradOrgUrl);
+      setGraduateId(null);
       router.refresh();
     } finally {
       setBusy(false);
@@ -86,6 +132,31 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
       setBusy(false);
     }
   }
+
+  function copyFeedbackLink(token: string, id: string) {
+    const url = `${window.location.origin}/feedback/${token}`;
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    });
+  }
+
+  const originLabel: Record<ProgramOrigin, string> = {
+    threshold: t.originThreshold,
+    override: t.originOverride,
+    manual: t.originManual,
+  };
+
+  const originStats = useMemo(() => {
+    const origins: ProgramOrigin[] = ["threshold", "override", "manual"];
+    return origins.map((o) => {
+      const items = programs.filter((p) => p.origin === o);
+      const graduated = items.filter((p) => p.status === "graduated").length;
+      const closed = items.filter((p) => p.status === "closed").length;
+      const pilot = items.filter((p) => p.status === "pilot").length;
+      return { origin: o, total: items.length, graduated, closed, pilot };
+    });
+  }, [programs]);
 
   return (
     <section>
@@ -255,18 +326,22 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
           {groups.map((g) => {
             const n = g.items.length;
             const ready = n >= 3;
-            const launched = programs.some((p) => p.group_key === g.key && p.status === "pilot");
+            const activeProgram = programs.find((p) => p.group_key === g.key && p.status === "pilot");
+            const graduatedProgram = !activeProgram && programs.find((p) => p.group_key === g.key && p.status === "graduated");
+            const isJaambar = jaambarCategories.has(g.category);
             const tierCounts: Record<string, number> = {};
             const langCounts: Record<string, number> = {};
             const routeCounts: Record<string, number> = {};
             const countryCounts: Record<string, number> = {};
             const srcCounts: Record<string, number> = {};
+            const perspectiveCounts: Record<string, number> = {};
             g.items.forEach((r) => {
               tierCounts[r.tier] = (tierCounts[r.tier] || 0) + 1;
               langCounts[r.session_lang] = (langCounts[r.session_lang] || 0) + 1;
               routeCounts[r.route] = (routeCounts[r.route] || 0) + 1;
               if (r.country) countryCounts[r.country] = (countryCounts[r.country] || 0) + 1;
               if (r.source) srcCounts[r.source] = (srcCounts[r.source] || 0) + 1;
+              if (r.perspective) perspectiveCounts[r.perspective] = (perspectiveCounts[r.perspective] || 0) + 1;
             });
 
             return (
@@ -283,10 +358,39 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
                   <span style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 800, fontSize: 17 }}>
                     {g.label}
                   </span>
-                  {ready && !launched && draftKey !== g.key && (
+                  {isJaambar && (
+                    <span
+                      style={{
+                        background: C.indigoSoft,
+                        color: C.indigo,
+                        borderRadius: 999,
+                        padding: "3px 10px",
+                        fontSize: 11,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {t.jaambar}
+                    </span>
+                  )}
+                  {graduatedProgram && (
+                    <span
+                      style={{
+                        background: C.greenSoft,
+                        color: C.green,
+                        borderRadius: 999,
+                        padding: "3px 10px",
+                        fontSize: 11,
+                        fontWeight: 700,
+                      }}
+                    >
+                      🎓 {t.graduatedBadge} — {graduatedProgram.graduated_org_name}
+                    </span>
+                  )}
+                  {ready && !activeProgram && draftKey !== g.key && (
                     <button
                       onClick={() => {
                         setDraftKey(g.key);
+                        setDraftIsOverride(false);
                         setDraftPro("");
                         setDraftDesc("");
                         setDraftSched("");
@@ -305,7 +409,29 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
                       ⚑ {t.launchBtn}
                     </button>
                   )}
-                  {launched && (
+                  {!ready && !activeProgram && draftKey !== g.key && (
+                    <button
+                      onClick={() => {
+                        setDraftKey(g.key);
+                        setDraftIsOverride(true);
+                        setDraftPro("");
+                        setDraftDesc("");
+                        setDraftSched("");
+                      }}
+                      style={{
+                        background: "#fff",
+                        color: C.ink2,
+                        border: `1.5px dashed ${C.line}`,
+                        borderRadius: 999,
+                        padding: "6px 14px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      {t.overrideLaunchBtn}
+                    </button>
+                  )}
+                  {activeProgram && (
                     <span
                       style={{
                         background: C.greenSoft,
@@ -357,7 +483,7 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
                   </span>
                   <span>
                     <strong style={{ color: C.ink }}>{t.routesLabel}:</strong>{" "}
-                    {Object.entries(routeCounts).map(([k, v]) => `${t[k]}×${v}`).join("  ")}
+                    {Object.entries(routeCounts).map(([k, v]) => `${t[k] ?? k}×${v}`).join("  ")}
                   </span>
                   {Object.keys(countryCounts).length > 0 && (
                     <span>
@@ -373,10 +499,19 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
                         .join("  ")}
                     </span>
                   )}
+                  {Object.keys(perspectiveCounts).length > 0 && (
+                    <span>
+                      <strong style={{ color: C.ink }}>{t.perspectivesLabel}:</strong>{" "}
+                      {Object.entries(perspectiveCounts).map(([k, v]) => `${k}×${v}`).join("  ")}
+                    </span>
+                  )}
                 </div>
 
-                {draftKey === g.key && !launched && (
+                {draftKey === g.key && !activeProgram && (
                   <div style={{ marginTop: 16, paddingTop: 16, borderTop: `1px solid ${C.line}`, display: "grid", gap: 10 }}>
+                    {draftIsOverride && (
+                      <p style={{ fontSize: 12.5, color: C.ochre, margin: 0, fontWeight: 600 }}>{t.overrideConfirm}</p>
+                    )}
                     <input style={inputStyle} placeholder={t.proLabel} value={draftPro} onChange={(e) => setDraftPro(e.target.value)} />
                     <textarea
                       style={{ ...inputStyle, minHeight: 64, resize: "vertical" }}
@@ -408,7 +543,10 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
                         ⚑ {t.confirmLaunch}
                       </button>
                       <button
-                        onClick={() => setDraftKey(null)}
+                        onClick={() => {
+                          setDraftKey(null);
+                          setDraftIsOverride(false);
+                        }}
                         style={{
                           background: "#fff",
                           color: C.ink2,
@@ -430,31 +568,57 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
         </div>
       )}
 
-      {programs.filter((p) => p.status === "pilot").length > 0 && (
+      {programs.length > 0 && (
         <div style={{ marginTop: 30 }}>
           <p style={sectionLabel}>{t.progTitle}</p>
           <div style={{ display: "grid", gap: 10 }}>
-            {programs
-              .filter((p) => p.status === "pilot")
-              .map((p) => (
-                <div
-                  key={p.id}
-                  style={{
-                    background: C.card,
-                    border: `1px solid ${C.line}`,
-                    borderRadius: 12,
-                    padding: "12px 16px",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 12,
-                    flexWrap: "wrap",
-                  }}
-                >
+            {programs.map((p) => (
+              <div
+                key={p.id}
+                style={{
+                  background: C.card,
+                  border: `1px solid ${C.line}`,
+                  borderRadius: 12,
+                  padding: "12px 16px",
+                  display: "grid",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <strong style={{ fontSize: 14 }}>{lang === "fr" ? p.label_fr : p.label_en}</strong>
-                  <span style={{ fontSize: 12.5, color: C.ink2 }}>{p.pro}</span>
+                  <span
+                    style={{
+                      background:
+                        p.status === "pilot" ? C.indigoSoft : p.status === "graduated" ? C.greenSoft : C.line,
+                      color: p.status === "pilot" ? C.indigo : p.status === "graduated" ? C.green : C.ink2,
+                      borderRadius: 999,
+                      padding: "3px 9px",
+                      fontSize: 11,
+                      fontWeight: 700,
+                    }}
+                  >
+                    {p.status === "pilot" ? t.pilotBadge : p.status === "graduated" ? t.graduatedBadge : t.closeProg}
+                  </span>
+                  <span
+                    style={{
+                      background: "#fff",
+                      border: `1px solid ${C.line}`,
+                      color: C.ink2,
+                      borderRadius: 999,
+                      padding: "3px 9px",
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {t.originLabel}: {originLabel[p.origin]}
+                  </span>
+                  {p.status === "graduated" && (
+                    <span style={{ fontSize: 12, color: C.ink2 }}>
+                      {t.graduatedNote} {p.graduated_org_name}
+                    </span>
+                  )}
                   <button
-                    onClick={() => doClose(p.id)}
-                    disabled={busy}
+                    onClick={() => copyFeedbackLink(p.feedback_token, p.id)}
                     style={{
                       marginLeft: "auto",
                       border: `1px solid ${C.line}`,
@@ -466,10 +630,119 @@ export function AdminBoard({ requests, programs }: { requests: RequestRow[]; pro
                       fontWeight: 600,
                     }}
                   >
-                    {t.closeProg}
+                    {copiedId === p.id ? t.copied : t.copyLink}
                   </button>
+                  {p.status === "pilot" && (
+                    <>
+                      <button
+                        onClick={() => setGraduateId(graduateId === p.id ? null : p.id)}
+                        disabled={busy}
+                        style={{
+                          border: `1px solid ${C.green}`,
+                          background: "#fff",
+                          color: C.green,
+                          borderRadius: 7,
+                          padding: "5px 11px",
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                        }}
+                      >
+                        🎓 {t.graduateBtn}
+                      </button>
+                      <button
+                        onClick={() => doClose(p.id)}
+                        disabled={busy}
+                        style={{
+                          border: `1px solid ${C.line}`,
+                          background: "#fff",
+                          color: C.ink2,
+                          borderRadius: 7,
+                          padding: "5px 11px",
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {t.closeProg}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {graduateId === p.id && (
+                  <div style={{ display: "grid", gap: 8, paddingTop: 8, borderTop: `1px solid ${C.line}` }}>
+                    <input
+                      style={inputStyle}
+                      placeholder={t.graduateOrgName}
+                      value={gradOrgName}
+                      onChange={(e) => setGradOrgName(e.target.value)}
+                    />
+                    <input
+                      style={inputStyle}
+                      placeholder={t.graduateOrgUrl}
+                      value={gradOrgUrl}
+                      onChange={(e) => setGradOrgUrl(e.target.value)}
+                    />
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        onClick={() => doGraduate(p.id)}
+                        disabled={busy}
+                        style={{
+                          background: C.green,
+                          color: "#fff",
+                          border: "none",
+                          borderRadius: 10,
+                          padding: "9px 16px",
+                          fontSize: 13,
+                          fontWeight: 700,
+                        }}
+                      >
+                        🎓 {t.confirmGraduate}
+                      </button>
+                      <button
+                        onClick={() => setGraduateId(null)}
+                        style={{
+                          background: "#fff",
+                          color: C.ink2,
+                          border: `1.5px solid ${C.line}`,
+                          borderRadius: 10,
+                          padding: "9px 16px",
+                          fontSize: 13,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {t.cancel}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div style={{ marginTop: 20 }}>
+            <p style={sectionLabel}>{t.outcomesByOrigin}</p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              {originStats.map((s) => (
+                <div
+                  key={s.origin}
+                  style={{
+                    background: C.card,
+                    border: `1px solid ${C.line}`,
+                    borderRadius: 12,
+                    padding: "10px 14px",
+                    fontSize: 12.5,
+                    color: C.ink2,
+                    minWidth: 150,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: C.ink, marginBottom: 4 }}>{originLabel[s.origin]}</div>
+                  <div>{s.total} total</div>
+                  <div>
+                    {s.pilot} {t.pilotBadge.toLowerCase()} · {s.graduated} {t.graduatedBadge.toLowerCase()} · {s.closed}{" "}
+                    {t.closeProg.toLowerCase()}
+                  </div>
                 </div>
               ))}
+            </div>
           </div>
         </div>
       )}

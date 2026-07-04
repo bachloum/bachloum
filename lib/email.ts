@@ -25,3 +25,22 @@ export async function sendThresholdEmail(params: { label: string; count: number 
     `,
   });
 }
+
+export async function sendProposalEmail(params: { title: string; name: string }) {
+  const to = process.env.ADMIN_EMAIL;
+  if (!to || !process.env.RESEND_API_KEY) return;
+
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "";
+
+  await client().emails.send({
+    from: process.env.RESEND_FROM_EMAIL || "LiveLab <onboarding@resend.dev>",
+    to,
+    subject: `LiveLab — nouvelle proposition : ${params.title}`,
+    html: `
+      <p><strong>${params.name}</strong> a proposé un nouveau programme : <strong>${params.title}</strong>.</p>
+      <p>Vous pouvez l'examiner depuis le tableau de bord admin${
+        siteUrl ? `: <a href="${siteUrl}/admin/proposals">${siteUrl}/admin/proposals</a>` : "."
+      }</p>
+    `,
+  });
+}

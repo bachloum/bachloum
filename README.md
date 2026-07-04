@@ -1,8 +1,11 @@
 # LiveLab
 
-Request intake, routing & launch-trigger tracker for bachirloum.com — a
-Next.js (App Router) rebuild of the `livelab-intake.jsx` prototype, backed by
-Supabase.
+Global demand-sensing lab for a federation of delivery organizations — a
+Next.js (App Router) app, backed by Supabase. LiveLab senses demand
+everywhere, pilots programs, and graduates the winners to the right regional
+organization. Jaambar Academy (jaambaracademy.org, West Africa) is the first
+and currently only federation org; four more are planned (Wigo Africa, Salaam
+Internationals, Pioneer Internationales, Spectrum).
 
 ## Stack
 
@@ -15,10 +18,13 @@ Supabase.
 
 1. Create a project at [supabase.com](https://supabase.com).
 2. Open **SQL Editor** and run `supabase/schema.sql` from this repo. It
-   creates `requests`, `programs`, and `threshold_notifications`, with Row
-   Level Security enabled and **no** public policies — every read/write goes
-   through the server using the service-role key, so request data (names,
-   contacts) is never reachable from the browser or the anon API key.
+   creates `requests`, `programs`, `threshold_notifications`, `jaambar_catalog`,
+   `perspectives`, `proposals`, and `feedback_responses`, with Row Level
+   Security enabled and **no** public policies — every read/write goes
+   through the server using the service-role key, so request/proposal data
+   (names, contacts, credentials) is never reachable from the browser or the
+   anon API key. The script is idempotent (safe to re-run after pulling
+   updates — it only adds tables/columns that don't exist yet).
 3. Create the admin account: **Authentication → Users → Add user**, email +
    password. This email must match `ADMIN_EMAIL` below — that's what gates
    `/admin/*`.
@@ -51,9 +57,12 @@ npm install
 npm run dev
 ```
 
-Visit `http://localhost:3000` for the request form, `/programs` for the
-public programs page, and `/admin` for the admin login (redirects to
-`/admin/dashboard` once signed in).
+Visit `http://localhost:3000` for the request form, `/propose` for the
+"propose a program" form, `/programs` for the public programs page
+(running pilots + graduated programs), `/feedback/[token]` for a pilot's
+participant feedback form, and `/admin` for the admin login (redirects to
+`/admin/dashboard` once signed in — from there, `/admin/proposals` and
+`/admin/config` are one click away).
 
 ## 5. Deploy to Vercel
 
@@ -86,6 +95,42 @@ public programs page, and `/admin` for the admin login (redirects to
 Geo-based country detection uses Vercel's `x-vercel-ip-country` request
 header automatically in production — no extra setup needed. Locally it will
 be empty and the country field simply starts blank (still editable).
+
+## Federation concepts
+
+- **Jaambar routing.** A request whose category is in `jaambar_catalog`
+  (admin-editable, `/admin/config`) is routed `jaambar` instead of
+  core/redirect/external: it's logged as demand like any other request, but
+  the requester is told the program already runs permanently at Jaambar
+  Academy, with a link. **The seed mapping in `schema.sql` is a starting
+  guess**, pairing LiveLab's 8 existing categories against Jaambar's 7 named
+  permanent programs (Développement Professionnel, Finance Halal & Éthique,
+  Santé Mentale & Bien-être, Jaam — Gestion Relationnelle, Ihsan — Croissance
+  Éthique, Acquisition de Compétences, Programme Langues FR/EN/ES/DE) —
+  `entrepreneurship` is deliberately left out since it isn't on Jaambar's
+  catalog. Review/edit this mapping in `/admin/config`; it's the whole reason
+  that page exists.
+- **Program lifecycle.** `pilot → graduated | closed`. Graduated programs
+  are never deleted — they show up permanently on `/programs` under
+  "Diplômés du Lab" with "Now deployed at [org]" + a link.
+- **Launch origin.** Every program stores how it was launched — `threshold`
+  (reached 3 requests), `override` (admin launched early), or `manual` (added
+  outside the request pipeline) — visible only in `/admin/dashboard`, with a
+  running outcomes-by-origin breakdown.
+- **Perspectives.** The request and proposal forms both offer a "preferred
+  perspective" select (the federation's 5 lenses + "Other"), backed by the
+  admin-editable `perspectives` table. Only Jaambar carries a real `org_url`
+  today — the rest are demand-measurement labels until their org launches.
+- **Propose a program.** `/propose` is a separate public form for requests
+  outside any existing category. Admin triages submissions at
+  `/admin/proposals` (Nouveau → En examen → Accepté/Refusé + internal notes).
+  Marking one **Accepté** makes it a selectable category on the request form
+  (id `proposal:<uuid>`) so demand accumulates toward the 3-request
+  threshold like any other category; admin can retire it later without
+  losing the historical proposal record.
+- **Feedback.** Every program gets a `feedback_token` (random, generated on
+  insert) — share `https://.../feedback/<token>` with participants; no login
+  required. Copy the link from the program row in `/admin/dashboard`.
 
 ## Notes on scope
 

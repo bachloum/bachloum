@@ -2,18 +2,21 @@
 
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { routeFor, groupKey, categoryLabel } from "@/lib/constants";
+import { routeFor, groupKey, categoryLabel, PROPOSAL_CATEGORY_PREFIX } from "@/lib/constants";
 import { sendThresholdEmail } from "@/lib/email";
+import type { ProposalRow } from "@/lib/types";
 
 const schema = z.object({
   name: z.string().trim().min(1).max(200),
   contact: z.string().trim().min(1).max(200),
   tier: z.enum(["L1", "L2", "L3", "L4", "L5", "L6"]),
-  category: z.string().trim().min(1).max(60),
+  category: z.string().trim().min(1).max(80),
   detail: z.string().trim().max(2000).optional().default(""),
   country: z.string().trim().max(100).optional().default(""),
   source: z.enum(["online", "inperson", "whatsapp", "phone"]),
   sessionLang: z.string().trim().min(1).max(20),
+  perspective: z.string().trim().max(40).optional().default(""),
+  perspectiveDetail: z.string().trim().max(500).optional().default(""),
   consent: z.literal(true, {
     errorMap: () => ({ message: "consent is required" }),
   }),
@@ -22,17 +25,34 @@ const schema = z.object({
 export type SubmitResult = { ok: true } | { ok: false; error: "missing" | "db" };
 
 /** Public server action backing the request-intake form. Insert-only: the
- * client never reads back other people's requests through this path. */
+ * client never reads back other people's requests through this path.
+ * Routing is recomputed here from fresh DB state -- never trusts the
+ * client's own verdict -- against the Jaambar catalog and accepted,
+ * catalog-active proposals. */
 export async function submitRequest(raw: unknown): Promise<SubmitResult> {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "missing" };
   const data = parsed.data;
 
-  const route = routeFor(data.tier, data.category);
+  const supabase = supabaseAdmin();
+
+  const [{ data: catalogRows }, { data: proposalRows }] = await Promise.all([
+    supabase.from("jaambar_catalog").select("category").eq("active", true),
+    supabase
+      .from("proposals")
+      .select("*")
+      .eq("status", "accepted")
+      .eq("catalog_active", true),
+  ]);
+
+  const jaambarCategories = new Set((catalogRows ?? []).map((r) => r.category as string));
+  const proposals = (proposalRows ?? []) as ProposalRow[];
+  const proposalTiers = proposals.map((p) => ({ id: PROPOSAL_CATEGORY_PREFIX + p.id, tiers: p.tiers }));
+
+  const route = routeFor(data.tier, data.category, { jaambarCategories, proposalTiers });
   if (!route) return { ok: false, error: "missing" };
   const key = groupKey(data.category, data.detail);
 
-  const supabase = supabaseAdmin();
   const { error } = await supabase.from("requests").insert({
     name: data.name,
     contact: data.contact,
@@ -45,15 +65,22 @@ export async function submitRequest(raw: unknown): Promise<SubmitResult> {
     route,
     group_key: key,
     consent: true,
+    perspective: data.perspective,
+    perspective_detail: data.perspectiveDetail,
   });
   if (error) return { ok: false, error: "db" };
 
-  await maybeNotifyThreshold(key, data.category, data.detail);
+  const proposalMatch = proposals.find((p) => PROPOSAL_CATEGORY_PREFIX + p.id === data.category);
+  const label =
+    data.category === "other"
+      ? data.detail || key
+      : proposalMatch?.title || categoryLabel(data.category, "fr") || data.category;
+  await maybeNotifyThreshold(key, label);
 
   return { ok: true };
 }
 
-async function maybeNotifyThreshold(key: string, category: string, detail: string) {
+async function maybeNotifyThreshold(key: string, label: string) {
   const supabase = supabaseAdmin();
   const { count } = await supabase
     .from("requests")
@@ -69,7 +96,6 @@ async function maybeNotifyThreshold(key: string, category: string, detail: strin
     .insert({ group_key: key });
   if (guardError) return;
 
-  const label = category === "other" ? detail || key : categoryLabel(category, "fr") || category;
   try {
     await sendThresholdEmail({ label, count: count ?? 0 });
   } catch {
